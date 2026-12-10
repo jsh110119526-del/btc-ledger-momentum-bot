@@ -1,14 +1,14 @@
-"""BTC Ledger entry: aggressive momentum, full allocation.
+"""BTC Ledger entry: momentum decision at step 144, full allocation.
 
 Protocol: one JSON candle per asset per 15-minute step on stdin
 (ETH, SOL, RAY quoted in BTC, in that order within each step), one
 JSON decision per line on stdout. Prize places are top-3 only, so
 this entry maximises the right tail instead of the median score.
 
-Observe the first 48 steps (12 hours), then buy 100% of NAV into the
+Wait until step 144 (36 hours in), then buy 100% of NAV into the
 asset with the strongest 48-step momentum against BTC and hold to
-the end. No stop-loss and no rotation: backtests showed tight exits
-and frequent switching cut the tail that can actually place.
+the end. This covers trends that only start in the second half of
+the window, which an early momentum entry would miss or fight.
 Deterministic; ties break in the fixed ETH, SOL, RAY order.
 """
 
@@ -16,7 +16,8 @@ import json
 import sys
 
 ASSETS = ("ETH", "SOL", "RAY")
-DECIDE_STEP = 48
+DECIDE_STEP = 144
+LOOKBACK = 48
 
 
 class Bot:
@@ -50,9 +51,11 @@ class Bot:
             self.want = None
             return {"action": "buy", "pct": 100}
         if step == DECIDE_STEP and not self.bought and self.want is None:
-            if all(0 in self.closes[a] and step in self.closes[a] for a in ASSETS):
+            base = step - LOOKBACK
+            if all(base in self.closes[a] and step in self.closes[a] for a in ASSETS):
                 momentum = {
-                    a: self.closes[a][step] / self.closes[a][0] - 1 for a in ASSETS
+                    a: self.closes[a][step] / self.closes[a][base] - 1
+                    for a in ASSETS
                 }
                 best = max(ASSETS, key=lambda a: (momentum[a], -ASSETS.index(a)))
                 if best == asset:
