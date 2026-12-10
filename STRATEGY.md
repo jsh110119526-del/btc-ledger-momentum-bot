@@ -1,17 +1,19 @@
-# Strategy — RAY full allocation
+# Strategy — aggressive momentum
 
 Cold-start BTC Ledger window: 288 fifteen-minute steps, ETH/SOL/RAY
 quoted in BTC, no history before the window. Prize places are top-3
 only, so this entry maximises tail outcomes rather than median score.
 
-- Buy 100% of NAV into RAY on its first candle line (the order fills
-  at the next candle's open), then hold to the end of the window.
-- Exactly one trade, so the 0.3% fee is paid once on entry and once
-  on the forced liquidation at the end.
-- RAY against BTC is by far the most volatile of the three assets:
-  in roughly 90 days of Binance history its 72-hour return had a p90
-  near +15%, versus about +2% for ETH and +4% for SOL. A full
-  allocation is therefore the single largest tail bet available.
-- No stop-loss: backtests showed tight exits cut the right tail,
-  which is the only part of the distribution that can place top-3.
-- Deterministic, standard library only, no network access.
+- Observe the first 48 steps (12 hours) without trading.
+- At step 48, rank the three assets by 48-step momentum against BTC
+  and buy 100% of NAV into the strongest, then hold to the end.
+- Exactly one trade: the 0.3% fee is paid on entry and again on the
+  forced liquidation at the end, nothing in between.
+- No stop-loss, no rotation. Rolling-window backtests over roughly
+  90 days showed tight exits and frequent switching shrink the
+  right tail, which is the only region that can place top-3.
+- Orders respect the ETH, SOL, RAY line order inside a step: when
+  the winner is not the current line's asset, the order waits for
+  that asset's next line, so no unseen candle is ever used.
+- Ties break in the fixed ETH, SOL, RAY order. Deterministic,
+  standard library only, no network access.
