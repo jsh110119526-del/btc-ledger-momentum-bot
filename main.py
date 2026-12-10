@@ -1,31 +1,37 @@
-"""BTC Ledger entry: momentum decision at step 144, full allocation.
+"""BTC Ledger entry: full allocation to RAY with a take-profit exit.
 
 Protocol: one JSON candle per asset per 15-minute step on stdin
-(ETH, SOL, RAY quoted in BTC, in that order within each step), one
-JSON decision per line on stdout. Prize places are top-3 only, so
-this entry maximises the right tail instead of the median score.
+(ETH, SOL, RAY quoted in BTC), one JSON decision per line on stdout.
+Prize places are top-3 only, so this entry takes the largest tail
+bet available, but locks it in instead of giving a spike back.
 
-Wait until step 144 (36 hours in), then buy 100% of NAV into the
-asset with the strongest 48-step momentum against BTC and hold to
-the end. This covers trends that only start in the second half of
-the window, which an early momentum entry would miss or fight.
-Deterministic; ties break in the fixed ETH, SOL, RAY order.
+Buy 100% of NAV into RAY on its first line. The order fills at the
+next candle's open, which becomes the entry price. From then on,
+mark NAV in BTC at each RAY close with the 0.3% buy fee applied,
+track the peak and the worst drawdown from it, and estimate the
+liquidation score as NAV after another 0.3% sell fee, multiplied
+by one minus that drawdown. Sell everything (pct is relative to
+portfolio NAV, so 100 exits fully) once the estimate reaches 1.12.
+Otherwise hold to the end, where the harness liquidates the
+position. Deterministic, standard library only, no network access.
 """
 
 import json
 import sys
 
 ASSETS = ("ETH", "SOL", "RAY")
-DECIDE_STEP = 144
-LOOKBACK = 48
+TARGET_SCORE = 1.12
+FEE_KEEP = 0.997
 
 
 class Bot:
     def __init__(self):
         self.step_of = {}
-        self.closes = {asset: {} for asset in ASSETS}
         self.bought = False
-        self.want = None
+        self.sold = False
+        self.entry = None
+        self.peak = 1.0
+        self.max_drawdown = 0.0
 
     def decide(self, line):
         try:
@@ -37,31 +43,30 @@ class Bot:
             return {"action": "hold"}
         try:
             close = int(candle["close"])
+            open_ = int(candle["open"])
         except Exception:
             return {"action": "hold"}
         if stamp not in self.step_of:
             self.step_of[stamp] = len(self.step_of)
         step = self.step_of[stamp]
-        self.closes[asset][step] = close
-
-        # The winner may not be this line's asset; issue the order on
-        # the winner's next line so no unseen candle is ever used.
-        if self.want == asset and not self.bought:
+        if asset != "RAY":
+            return {"action": "hold"}
+        if not self.bought:
             self.bought = True
-            self.want = None
             return {"action": "buy", "pct": 100}
-        if step == DECIDE_STEP and not self.bought and self.want is None:
-            base = step - LOOKBACK
-            if all(base in self.closes[a] and step in self.closes[a] for a in ASSETS):
-                momentum = {
-                    a: self.closes[a][step] / self.closes[a][base] - 1
-                    for a in ASSETS
-                }
-                best = max(ASSETS, key=lambda a: (momentum[a], -ASSETS.index(a)))
-                if best == asset:
-                    self.bought = True
-                    return {"action": "buy", "pct": 100}
-                self.want = best
+        if self.sold:
+            return {"action": "hold"}
+        if self.entry is None:
+            if step < 1:
+                return {"action": "hold"}
+            self.entry = open_
+        nav = FEE_KEEP * close / self.entry
+        self.peak = max(self.peak, nav)
+        self.max_drawdown = max(self.max_drawdown, 1 - nav / self.peak)
+        estimated = nav * FEE_KEEP * (1 - self.max_drawdown)
+        if estimated >= TARGET_SCORE:
+            self.sold = True
+            return {"action": "sell", "pct": 100}
         return {"action": "hold"}
 
 
